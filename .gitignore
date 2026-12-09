@@ -16,3 +16,8 @@ shopease.env
 # docker-compose runtime folders (bind mounts)
 logs/
 backups/
+
+# DevSecOps demo
+.env
+reports/
+devsecops/nginx/htpasswd

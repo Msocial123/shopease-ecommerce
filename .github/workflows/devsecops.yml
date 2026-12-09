@@ -1,0 +1,45 @@
+# Shift-left: the same security gates as devsecops/pipeline.sh, on every push / pull request
+name: DevSecOps
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+  security-events: write        # upload SARIF to GitHub code scanning
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+
+  sast:
+    runs-on: ubuntu-latest
+    container: semgrep/semgrep:1.140.0
+    steps:
+      - uses: actions/checkout@v4
+      - run: semgrep scan --config p/owasp-top-ten --config p/java --config p/python --sarif --output semgrep.sarif --metrics off --error --severity ERROR
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with: { sarif_file: semgrep.sarif }
+
+  build-test-scan:
+    needs: [secrets, sast]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies + IaC (Trivy fs)
+        uses: aquasecurity/trivy-action@0.33.1
+        with: { scan-type: fs, scanners: "vuln,misconfig", severity: CRITICAL, exit-code: "1", ignore-unfixed: true }
+      - name: Build image (runs unit tests in the Maven stage)
+        run: docker build -t shopease-app:${{ github.sha }} .
+      - name: Image scan - release gate
+        uses: aquasecurity/trivy-action@0.33.1
+        with: { image-ref: "shopease-app:${{ github.sha }}", severity: CRITICAL, exit-code: "1", ignore-unfixed: true }
+      - name: SBOM
+        uses: aquasecurity/trivy-action@0.33.1
+        with: { image-ref: "shopease-app:${{ github.sha }}", format: cyclonedx, output: sbom.cdx.json }
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: sbom.cdx.json }

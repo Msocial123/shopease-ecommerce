@@ -1,0 +1,95 @@
+# =====================================================================================
+#  ShopEase - hardened single-host deployment (Docker Compose)
+#    nginx (edge, :80)  ->  app (Tomcat 11, internal)  ->  db (PostgreSQL, internal)
+#                       ->  ai  (Bedrock assistant, internal)
+#  Hardening: only nginx publishes a port, internal network for the DB, non-root users,
+#  read-only root filesystems, all Linux capabilities dropped, no-new-privileges,
+#  memory/CPU/pid limits, secrets from .env (never in the image), health checks.
+#  Run:  docker compose -f devsecops/docker-compose.secure.yml --env-file .env up -d --build
+# =====================================================================================
+name: shopease-secure
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  pids_limit: 512
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  db:
+    <<: *hardening
+    image: docker.io/library/postgres:17-alpine
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]   # postgres entrypoint drops to the postgres user
+    environment:
+      POSTGRES_DB: shopease
+      POSTGRES_USER: shopease
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    tmpfs: [/tmp, /var/run/postgresql]
+    read_only: true
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shopease -d shopease -h 127.0.0.1"]
+      interval: 10s
+      retries: 10
+    networks: [data]
+
+  app:
+    <<: *hardening
+    build: { context: .., dockerfile: Dockerfile }
+    image: shopease-app:${IMAGE_TAG:-latest}
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DB_DRIVER: org.postgresql.Driver
+      DB_URL: jdbc:postgresql://db:5432/shopease
+      DB_USERNAME: shopease
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      APP_ADMIN_EMAIL: ${APP_ADMIN_EMAIL:-admin@shopease.com}
+      APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:?set in .env}
+    # Tomcat unpacks ROOT.war into webapps/ at start, so the root fs stays writable for this
+    # container only (conf/ is still read-only to UID 10001 via file permissions in the image).
+    read_only: false
+    volumes: [uploads:/usr/local/tomcat/uploads]
+    mem_limit: 1536m
+    networks: [data, web]
+
+  ai:
+    <<: *hardening
+    build: { context: ./ai-assistant }
+    image: shopease-ai:${IMAGE_TAG:-latest}
+    environment:
+      AWS_REGION: ${AWS_REGION:-ap-south-1}
+      GUARDRAIL_ID: ${GUARDRAIL_ID:?set in .env}
+      GUARDRAIL_VERSION: ${GUARDRAIL_VERSION:-1}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-apac.amazon.nova-lite-v1:0}
+      SHOP_API: http://app:8080/api
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    networks: [web]
+
+  nginx:
+    <<: *hardening
+    image: docker.io/nginxinc/nginx-unprivileged:1.29-alpine
+    depends_on: [app, ai]
+    ports: ["80:8080"]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/htpasswd:/etc/nginx/htpasswd:ro
+      - ../reports:/usr/share/nginx/reports:ro
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    networks: [web]
+
+volumes:
+  pgdata:
+  uploads:
+
+networks:
+  web:
+  data:
+    internal: true        # no internet access for the database network
