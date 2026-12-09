@@ -1,5 +1,7 @@
 # ShopEase: DevSecOps and AI Security demo runbook
 
+> Full explanation of every control: [SECURITY-IMPLEMENTATION.md](SECURITY-IMPLEMENTATION.md)
+
 One EC2 instance (`shopease-devsecops`, t3.large, ap-south-1) runs everything:
 
 ```

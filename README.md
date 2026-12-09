@@ -1,5 +1,8 @@
 # ShopEase - E-Commerce on Tomcat 11
 
+> **DevSecOps & AI Security edition:** security pipeline (Gitleaks, Semgrep, Trivy, Hadolint, SBOM, OWASP ZAP), hardened AWS deployment and an Amazon Bedrock Guardrails AI assistant.
+> See [devsecops/SECURITY-IMPLEMENTATION.md](devsecops/SECURITY-IMPLEMENTATION.md) (full security documentation) and [devsecops/DEMO-RUNBOOK.md](devsecops/DEMO-RUNBOOK.md) (live demo script).
+
 A complete online store built with the classic Java web stack, packaged as a WAR for **Apache Tomcat 11**.
 
 | Layer | Technology |
